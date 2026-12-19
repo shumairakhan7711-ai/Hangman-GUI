@@ -1,355 +1,475 @@
+// Hangman Game with GUI (C++ and raylib)
+// Team: Zoeya Shahid, Aleena Wasim, Humaira Khan
+// Class CS-07A - Programming Fundamentals Lab project
+
 #include "raylib.h"
 #include <string>
-#include <fstream>
 #include <cstdlib>
 #include <ctime>
-#include <cctype>
 using namespace std;
 
-struct Game
-{
-    string word;
-    bool used[26];    // which letters are already guessed
-    int wrong;        // wrong guesses
-    int state;        // 0 = playing, 1 = won, 2 = lost
-    int score;
-    int best;
-    int difficulty;   // 0 = Easy, 1 = Medium, 2 = Hard
-};
+// ================= SHARED VARIABLES (everyone uses these names) =================
+int wrongGuesses = 0;        // wrong guesses in this round (0 to 6)
+int score = 0;               // number of games won
+int losses = 0;              // number of games lost
+string word = "";            // the secret word
+string guessedLetters = "";  // every letter guessed so far (also hint letters)
+int gameState = 0;           // 0 = menu, 1 = playing, 2 = won, 3 = lost, 4 = category screen
+int category = 0;            // 0 = Animals, 1 = Countries, 2 = Fruits
+int hintsLeft = 2;           // hints still available in this round
+bool exitGame = false;       // becomes true when the player clicks Exit
 
-// FILE HANDLING: read the words from words.txt
-int loadWords(string words[], int maxWords)
-{
-    int count = 0;
-    string w;
-    ifstream file("words.txt");
+// ================= SHARED HELPERS (buttons) =================
 
-    while (count < maxWords && file >> w)
+// Draws a coloured box with text in the middle of it
+void DrawButton(int x, int y, int w, int h, string text, Color color)
+{
+    DrawRectangle(x, y, w, h, color);
+    int textWidth = MeasureText(text.c_str(), 24);
+    DrawText(text.c_str(), x + (w - textWidth) / 2, y + 13, 24, WHITE);
+}
+
+// Returns true if the left mouse button was clicked inside the box
+bool ButtonClicked(int x, int y, int w, int h)
+{
+    bool clicked = false;
+
+    if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
     {
-        bool ok = (w.length() <= 12);
-        for (int i = 0; i < (int)w.length(); i++)
+        int mouseX = GetMouseX();
+        int mouseY = GetMouseY();
+
+        // is the mouse between the left and right edge?
+        if (mouseX > x && mouseX < x + w)
         {
-            if (!isalpha((unsigned char)w[i]))
-                ok = false;
-            else
-                w[i] = toupper(w[i]);
+            // is the mouse between the top and bottom edge?
+            if (mouseY > y && mouseY < y + h)
+            {
+                clicked = true;
+            }
         }
-        if (ok)
+    }
+    return clicked;
+}
+
+
+// ---------- HUMAIRA'S PART START ----------
+
+// The three word lists (8 words each)
+string animals[8] = {"ELEPHANT", "GIRAFFE", "TIGER", "MONKEY", "ZEBRA", "RABBIT", "DOLPHIN", "PENGUIN"};
+string countries[8] = {"PAKISTAN", "CHINA", "BRAZIL", "EGYPT", "FRANCE", "JAPAN", "CANADA", "TURKEY"};
+string fruits[8] = {"APPLE", "BANANA", "MANGO", "ORANGE", "GRAPES", "LEMON", "CHERRY", "PEACH"};
+
+// Picks a random word from the chosen category
+string PickRandomWord(int cat)
+{
+    int i = rand() % 8;   // random number from 0 to 7
+
+    if (cat == 0)
+    {
+        return animals[i];
+    }
+    if (cat == 1)
+    {
+        return countries[i];
+    }
+    return fruits[i];
+}
+
+// Returns true if the letter is inside the secret word
+bool LetterInWord(char letter)
+{
+    for (int i = 0; i < word.length(); i++)
+    {
+        if (word[i] == letter)
         {
-            words[count] = w;
-            count++;
+            return true;
         }
     }
-    file.close();
-
-    // if the file is missing, use these words
-    if (count == 0)
-    {
-        words[0] = "APPLE";
-        words[1] = "LAPTOP";
-        words[2] = "KEYBOARD";
-        words[3] = "COMPUTER";
-        words[4] = "PROGRAMMING";
-        count = 5;
-    }
-    return count;
+    return false;
 }
 
-// FILE HANDLING: read the best score
-int loadBest()
+// Returns true if the letter is already in guessedLetters
+bool LetterIsGuessed(char letter)
 {
-    int best = 0;
-    ifstream file("best.txt");
-    if (file)
+    for (int i = 0; i < guessedLetters.length(); i++)
     {
-        file >> best;
+        if (guessedLetters[i] == letter)
+        {
+            return true;
+        }
     }
-    file.close();
-    return best;
+    return false;
 }
 
-// FILE HANDLING: save the best score
-void saveBest(int best)
+// Returns true if every letter of the word has been guessed
+bool IsWordGuessed()
 {
-    ofstream file("best.txt");
-    file << best;
-    file.close();
+    for (int i = 0; i < word.length(); i++)
+    {
+        if (LetterIsGuessed(word[i]) == false)
+        {
+            return false;   // found a letter that is still missing
+        }
+    }
+    return true;
 }
 
-bool fitsDifficulty(string w, int d)
+// Checks if the game is won or lost. Only works while playing,
+// so the score changes only once per game.
+void CheckWinLoss()
 {
-    int len = w.length();
-    if (d == 0) return len <= 5;
-    if (d == 1) return len >= 6 && len <= 8;
-    return len >= 9;
-}
-
-// POINTER: start a new round
-void newGame(Game *g, string words[], int count)
-{
-    int index = rand() % count;
-    int tries = 0;
-    while (!fitsDifficulty(words[index], g->difficulty) && tries < 200)
-    {
-        index = rand() % count;
-        tries++;
-    }
-    g->word = words[index];
-
-    for (int i = 0; i < 26; i++)
-    {
-        g->used[i] = false;
-    }
-    g->wrong = 0;
-    g->state = 0;
-}
-
-// RECURSION: count the letters that are not guessed yet
-int missingLetters(Game *g, int i)
-{
-    if (i == (int)g->word.length())
-    {
-        return 0;
-    }
-    int missing = 0;
-    char c = g->word[i];
-    if (!g->used[c - 'A'])
-    {
-        missing = 1;
-    }
-    return missing + missingLetters(g, i + 1);
-}
-
-// POINTER: handle one guessed letter
-void guessLetter(Game *g, int index)
-{
-    if (g->state != 0 || g->used[index])
+    if (gameState != 1)
     {
         return;
     }
-    g->used[index] = true;
 
-    char letter = 'A' + index;
-    if (g->word.find(letter) == string::npos)
+    if (IsWordGuessed() == true)
     {
-        g->wrong++;
+        gameState = 2;   // won
+        score = score + 1;
+    }
+    else if (wrongGuesses >= 6)
+    {
+        gameState = 3;   // lost
+        losses = losses + 1;
+    }
+}
+
+// Handles one guessed letter
+void CheckGuess(char letter)
+{
+    // ignore a letter that was already guessed
+    if (LetterIsGuessed(letter) == true)
+    {
+        return;
     }
 
-    if (missingLetters(g, 0) == 0)
+    // remember the letter
+    guessedLetters = guessedLetters + letter;
+
+    // a letter that is not in the word is a wrong guess
+    if (LetterInWord(letter) == false)
     {
-        g->state = 1;
-        g->score += 10;
-        if (g->score > g->best)
+        wrongGuesses = wrongGuesses + 1;
+    }
+
+    CheckWinLoss();
+}
+
+// Looks at the keyboard. Keys A to Z are guesses, other keys are ignored.
+void HandleKeys()
+{
+    for (int key = KEY_A; key <= KEY_Z; key++)
+    {
+        if (IsKeyPressed(key))
         {
-            g->best = g->score;
-            saveBest(g->best);
+            char letter = 'A' + (key - KEY_A);   // KEY_A is the first key, so this gives 'A' to 'Z'
+            CheckGuess(letter);
         }
     }
-    else if (g->wrong >= 6)
+}
+
+// Draws the word: a line for each letter, and the letter itself if guessed.
+// Also draws the wrong letters.
+void DrawWord()
+{
+    for (int i = 0; i < word.length(); i++)
     {
-        g->state = 2;
+        int x = 350 + i * 50;
+
+        if (LetterIsGuessed(word[i]) == true)
+        {
+            DrawText(TextFormat("%c", word[i]), x + 5, 215, 40, WHITE);
+        }
+        DrawRectangle(x, 260, 36, 4, WHITE);   // the line under the letter
+    }
+
+    // wrong letters
+    DrawText("Wrong letters:", 350, 300, 22, LIGHTGRAY);
+    int letterX = 350;
+    for (int i = 0; i < guessedLetters.length(); i++)
+    {
+        if (LetterInWord(guessedLetters[i]) == false)
+        {
+            DrawText(TextFormat("%c", guessedLetters[i]), letterX, 330, 30, RED);
+            letterX = letterX + 30;
+        }
     }
 }
 
-void drawButton(Rectangle box, string text, Color color, int fontSize, Vector2 mouse)
-{
-    if (CheckCollisionPointRec(mouse, box))
-    {
-        color = ColorBrightness(color, 0.25f);
-    }
-    DrawRectangleRounded(box, 0.3f, 8, color);
-    int tw = MeasureText(text.c_str(), fontSize);
-    DrawText(text.c_str(), (int)(box.x + (box.width - tw) / 2),
-             (int)(box.y + (box.height - fontSize) / 2), fontSize, WHITE);
-}
+// ---------- HUMAIRA'S PART END ----------
 
-void drawHangman(int wrong, int state)
-{
-    // gallows
-    DrawRectangle(40, 500, 220, 12, BROWN);
-    DrawRectangle(80, 120, 12, 380, BROWN);
-    DrawRectangle(80, 120, 150, 12, BROWN);
-    DrawRectangle(222, 132, 4, 40, BEIGE);
 
-    // body parts, one for each wrong guess
+// ---------- ZOEYA'S PART START ----------
+
+// Draws the gallows and the stick figure.
+// "wrong" is the number of wrong guesses (0 to 6)
+void DrawHangman(int wrong)
+{
+    // DrawRectangle(x, y, width, height, color)
+    // x = distance from the left, y = distance from the top
+
+    // the gallows (always on screen)
+    DrawRectangle(50, 500, 250, 8, BROWN);    // ground
+    DrawRectangle(100, 150, 8, 350, BROWN);   // pole
+    DrawRectangle(100, 150, 150, 8, BROWN);   // top beam
+    DrawRectangle(242, 150, 6, 50, BROWN);    // rope
+
+    // 1 wrong guess: head
     if (wrong >= 1)
     {
-        DrawCircleLines(224, 205, 30, WHITE);
-        DrawCircleLines(224, 205, 29, WHITE);
+        DrawCircle(245, 225, 25, WHITE);
     }
-    if (wrong >= 2) DrawLineEx(Vector2{224, 235}, Vector2{224, 340}, 4, WHITE);
-    if (wrong >= 3) DrawLineEx(Vector2{224, 260}, Vector2{185, 310}, 4, WHITE);
-    if (wrong >= 4) DrawLineEx(Vector2{224, 260}, Vector2{263, 310}, 4, WHITE);
-    if (wrong >= 5) DrawLineEx(Vector2{224, 340}, Vector2{190, 420}, 4, WHITE);
-    if (wrong >= 6) DrawLineEx(Vector2{224, 340}, Vector2{258, 420}, 4, WHITE);
 
-    // sad face when the game is lost
-    if (state == 2)
+    // 2 wrong guesses: body
+    if (wrong >= 2)
     {
-        DrawLine(210, 195, 220, 205, WHITE);
-        DrawLine(220, 195, 210, 205, WHITE);
-        DrawLine(228, 195, 238, 205, WHITE);
-        DrawLine(238, 195, 228, 205, WHITE);
-        DrawLine(212, 225, 236, 225, WHITE);
+        DrawRectangle(242, 250, 6, 110, WHITE);
+    }
+
+    // 3 wrong guesses: left arm
+    if (wrong >= 3)
+    {
+        DrawRectangle(205, 280, 37, 6, WHITE);
+    }
+
+    // 4 wrong guesses: right arm
+    if (wrong >= 4)
+    {
+        DrawRectangle(248, 280, 37, 6, WHITE);
+    }
+
+    // 5 wrong guesses: left leg
+    if (wrong >= 5)
+    {
+        DrawRectangle(228, 360, 6, 70, WHITE);
+    }
+
+    // 6 wrong guesses: right leg
+    if (wrong >= 6)
+    {
+        DrawRectangle(256, 360, 6, 70, WHITE);
     }
 }
+
+// Shows the wins and losses at the top left
+void DrawScore()
+{
+    // TextFormat puts the number inside the text: %d is replaced by the value
+    DrawText(TextFormat("Wins: %d", score), 20, 20, 24, GOLD);
+    DrawText(TextFormat("Losses: %d", losses), 20, 50, 24, GOLD);
+}
+
+// Draws the Play Again button. Returns true if it was clicked.
+bool PlayAgainButton()
+{
+    DrawButton(350, 430, 200, 50, "Play Again", GREEN);
+    return ButtonClicked(350, 430, 200, 50);
+}
+
+// Starts a new round. The score and losses are NOT reset.
+void ResetGame()
+{
+    wrongGuesses = 0;
+    guessedLetters = "";
+    hintsLeft = 2;
+    word = PickRandomWord(category);
+    gameState = 1;
+}
+
+// ---------- ZOEYA'S PART END ----------
+
+
+// ---------- ALEENA'S PART START ----------
+
+// Gives the name of the chosen category
+string GetCategoryName()
+{
+    if (category == 0)
+    {
+        return "Animals";
+    }
+    if (category == 1)
+    {
+        return "Countries";
+    }
+    return "Fruits";
+}
+
+// Main menu screen: Play, Select Category, Exit
+void DrawMenu()
+{
+    DrawText("HANGMAN", 260, 100, 70, GOLD);
+    DrawText(TextFormat("Category: %s", GetCategoryName().c_str()), 300, 190, 24, WHITE);
+
+    DrawButton(300, 250, 200, 50, "Play", GREEN);
+    DrawButton(300, 320, 200, 50, "Select Category", BLUE);
+    DrawButton(300, 390, 200, 50, "Exit", RED);
+
+    if (ButtonClicked(300, 250, 200, 50))
+    {
+        ResetGame();       // start a round (this also sets gameState to 1)
+    }
+    if (ButtonClicked(300, 320, 200, 50))
+    {
+        gameState = 4;     // go to the category screen
+    }
+    if (ButtonClicked(300, 390, 200, 50))
+    {
+        exitGame = true;
+    }
+}
+
+// Category screen: Animals, Countries, Fruits, Back
+void DrawCategoryScreen()
+{
+    DrawText("Choose a Category", 210, 100, 50, GOLD);
+    DrawText(TextFormat("Current: %s", GetCategoryName().c_str()), 300, 170, 24, WHITE);
+
+    DrawButton(300, 220, 200, 50, "Animals", BLUE);
+    DrawButton(300, 290, 200, 50, "Countries", BLUE);
+    DrawButton(300, 360, 200, 50, "Fruits", BLUE);
+    DrawButton(300, 450, 200, 50, "Back", GRAY);
+
+    if (ButtonClicked(300, 220, 200, 50))
+    {
+        category = 0;
+        gameState = 0;     // back to the menu
+    }
+    if (ButtonClicked(300, 290, 200, 50))
+    {
+        category = 1;
+        gameState = 0;
+    }
+    if (ButtonClicked(300, 360, 200, 50))
+    {
+        category = 2;
+        gameState = 0;
+    }
+    if (ButtonClicked(300, 450, 200, 50))
+    {
+        gameState = 0;
+    }
+}
+
+// Draws the hint button. Returns true if it was clicked and a hint is left.
+bool HintButton()
+{
+    string text = "Hint (" + to_string(hintsLeft) + " left)";
+
+    if (hintsLeft > 0)
+    {
+        DrawButton(350, 400, 200, 50, text, ORANGE);
+    }
+    else
+    {
+        DrawButton(350, 400, 200, 50, text, GRAY);   // grey = no hints left
+    }
+
+    if (hintsLeft > 0 && ButtonClicked(350, 400, 200, 50))
+    {
+        return true;
+    }
+    return false;
+}
+
+// Reveals the first letter that is not guessed yet. It is not a wrong guess.
+void UseHint()
+{
+    for (int i = 0; i < word.length(); i++)
+    {
+        if (LetterIsGuessed(word[i]) == false)
+        {
+            guessedLetters = guessedLetters + word[i];
+            hintsLeft = hintsLeft - 1;
+            break;   // only reveal one letter
+        }
+    }
+    CheckWinLoss();   // the hint might have revealed the last letter
+}
+
+// The screen where the game is played
+void DrawGameScreen()
+{
+    DrawText(TextFormat("Category: %s", GetCategoryName().c_str()), 350, 20, 24, WHITE);
+    DrawScore();
+    DrawHangman(wrongGuesses);
+    DrawWord();
+    DrawText(TextFormat("Wrong guesses: %d / 6", wrongGuesses), 350, 365, 22, WHITE);
+
+    if (HintButton() == true)
+    {
+        UseHint();
+    }
+}
+
+// The screen after the game is won or lost
+void DrawResultScreen()
+{
+    if (gameState == 2)
+    {
+        DrawText("YOU WON!", 350, 100, 60, GREEN);
+    }
+    else
+    {
+        DrawText("YOU LOST!", 350, 100, 60, RED);
+    }
+
+    DrawText(TextFormat("The word was: %s", word.c_str()), 350, 200, 30, WHITE);
+    DrawScore();
+    DrawHangman(wrongGuesses);
+
+    DrawButton(350, 500, 200, 50, "Main Menu", BLUE);
+
+    if (PlayAgainButton() == true)
+    {
+        ResetGame();
+    }
+    if (ButtonClicked(350, 500, 200, 50))
+    {
+        gameState = 0;
+    }
+}
+
+// ---------- ALEENA'S PART END ----------
+
 
 int main()
 {
-    srand(time(NULL));
-
-    string words[100];
-    int count = loadWords(words, 100);
-
-    string diffNames[3] = {"Easy", "Medium", "Hard"};
-
-    Game game;
-    game.score = 0;
-    game.best = loadBest();
-    game.difficulty = 0;
-    newGame(&game, words, count);
-
-    bool exitGame = false;
+    srand(time(NULL));   // so the random words are different every time
 
     InitWindow(800, 600, "Hangman Game");
     SetTargetFPS(60);
 
-    Rectangle newBox = {300, 535, 150, 45};
-    Rectangle resetBox = {465, 535, 150, 45};
-    Rectangle exitBox = {630, 535, 150, 45};
-    Rectangle diffBox = {620, 115, 150, 65};
-
-    while (!WindowShouldClose() && !exitGame)
+    while (WindowShouldClose() == false && exitGame == false)
     {
-        Vector2 mouse = GetMousePosition();
-        bool clicked = IsMouseButtonPressed(MOUSE_LEFT_BUTTON);
-
-        // ---------- input ----------
-        if (game.state == 0)
+        // keyboard guesses only count while playing
+        if (gameState == 1)
         {
-            // keyboard letters
-            for (int k = KEY_A; k <= KEY_Z; k++)
-            {
-                if (IsKeyPressed(k))
-                {
-                    guessLetter(&game, k - KEY_A);
-                }
-            }
-            // mouse clicks on the letter buttons
-            for (int i = 0; i < 26; i++)
-            {
-                Rectangle box = {320.0f + (i % 7) * 65, 315.0f + (i / 7) * 52, 55, 46};
-                if (clicked && CheckCollisionPointRec(mouse, box))
-                {
-                    guessLetter(&game, i);
-                }
-            }
-        }
-        else if (IsKeyPressed(KEY_ENTER))
-        {
-            newGame(&game, words, count);
+            HandleKeys();
         }
 
-        if (clicked)
-        {
-            if (CheckCollisionPointRec(mouse, newBox))
-            {
-                newGame(&game, words, count);
-            }
-            if (CheckCollisionPointRec(mouse, resetBox))
-            {
-                game.score = 0;
-                newGame(&game, words, count);
-            }
-            if (CheckCollisionPointRec(mouse, exitBox))
-            {
-                exitGame = true;
-            }
-            if (CheckCollisionPointRec(mouse, diffBox))
-            {
-                game.difficulty = (game.difficulty + 1) % 3;
-                newGame(&game, words, count);
-            }
-        }
-
-        // ---------- drawing ----------
         BeginDrawing();
-        ClearBackground(Color{12, 16, 45, 255});
+        ClearBackground(DARKBLUE);
 
-        string bestText = "Best Score: " + to_string(game.best);
-        DrawText(bestText.c_str(), 20, 20, 20, WHITE);
-
-        // title
-        DrawRectangleRounded(Rectangle{230, 15, 340, 75}, 0.3f, 8, Color{200, 120, 30, 255});
-        DrawText("HANGMAN", 275, 22, 40, GOLD);
-        DrawText("Guess the Word!", 300, 64, 20, WHITE);
-
-        drawHangman(game.wrong, game.state);
-
-        // score, attempts and difficulty panel
-        DrawRectangleRounded(Rectangle{300, 110, 480, 75}, 0.2f, 8, Color{25, 35, 90, 255});
-        DrawText("Score", 320, 120, 16, LIGHTGRAY);
-        DrawText(to_string(game.score).c_str(), 320, 145, 30, GOLD);
-        DrawText("Attempts", 470, 120, 16, LIGHTGRAY);
-        string attempts = to_string(game.wrong) + " / 6";
-        DrawText(attempts.c_str(), 470, 145, 30, GOLD);
-        DrawText("Difficulty (click)", 625, 120, 16, LIGHTGRAY);
-        DrawText(diffNames[game.difficulty].c_str(), 625, 145, 30, GREEN);
-
-        // word panel
-        DrawRectangleRounded(Rectangle{300, 195, 480, 80}, 0.2f, 8, Color{25, 35, 90, 255});
-        for (int i = 0; i < (int)game.word.length(); i++)
+        // show the screen that matches gameState
+        if (gameState == 0)
         {
-            int x = 320 + i * 38;
-            char c = game.word[i];
-            string letter(1, c);
-
-            if (game.used[c - 'A'])
-            {
-                DrawText(letter.c_str(), x, 205, 40, WHITE);
-            }
-            else if (game.state == 2)
-            {
-                DrawText(letter.c_str(), x, 205, 40, RED);
-            }
-            DrawRectangle(x, 250, 30, 4, WHITE);
+            DrawMenu();
         }
-
-        // message
-        if (game.state == 0)
+        else if (gameState == 4)
         {
-            DrawText("Click a letter or press a key", 320, 283, 18, LIGHTGRAY);
+            DrawCategoryScreen();
         }
-        else if (game.state == 1)
+        else if (gameState == 1)
         {
-            DrawText("You Won!  +10 points   (ENTER = next word)", 320, 283, 18, GREEN);
+            DrawGameScreen();
         }
         else
         {
-            string msg = "You Lost!  The word was " + game.word;
-            DrawText(msg.c_str(), 320, 283, 18, RED);
+            DrawResultScreen();   // gameState 2 (won) or 3 (lost)
         }
-
-        // 26 letter buttons
-        for (int i = 0; i < 26; i++)
-        {
-            Rectangle box = {320.0f + (i % 7) * 65, 315.0f + (i / 7) * 52, 55, 46};
-            string letter(1, (char)('A' + i));
-
-            if (game.used[i])
-            {
-                drawButton(box, letter, Color{60, 60, 80, 255}, 28, Vector2{-1, -1});
-            }
-            else
-            {
-                drawButton(box, letter, Color{40, 90, 220, 255}, 28, mouse);
-            }
-        }
-
-        // bottom buttons
-        drawButton(newBox, "New Game", Color{70, 70, 200, 255}, 22, mouse);
-        drawButton(resetBox, "Reset", Color{30, 140, 220, 255}, 22, mouse);
-        drawButton(exitBox, "Exit", Color{210, 30, 40, 255}, 22, mouse);
 
         EndDrawing();
     }
