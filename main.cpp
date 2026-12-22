@@ -53,13 +53,13 @@ bool ButtonClicked(int x, int y, int w, int h)
 }
 
 
-#include "Humaira/humaira.cpp"
+#include "Partner3/humaira.cpp"
 
 
-#include "Zoeya/zoeya.cpp"
+#include "Partner1/zoeya.cpp"
 
 
-#include "Aleena/aleena.cpp"
+#include "Partner2/aleena.cpp"
 
 
 int main()
